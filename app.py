@@ -3,6 +3,9 @@ import re
 import secrets
 import sys
 from datetime import datetime
+from sos_parser import generate_sos_summary
+import tkinter as tk
+from tkinter import filedialog
 
 import pandas as pd
 from flask import Flask, redirect, render_template, request, session, url_for
@@ -898,6 +901,59 @@ def index():
         graph_labels=GRAPH_LABELS,
     )
 
+def choose_sos_directory():
+
+    root = tk.Tk()
+    root.withdraw()
+
+    folder_selected = filedialog.askdirectory(
+        title="Select SOS Report Folder"
+    )
+
+    root.destroy()
+
+    return folder_selected
+
+@app.route("/browse-sos-folder")
+def browse_sos_folder():
+
+    selected_path = choose_sos_directory()
+
+    return {
+        "path": selected_path
+    }
+
+@app.route("/sos-report", methods=["GET", "POST"])
+def sos_report():
+
+    generated_report = None
+    sos_path = ""
+    selected_sections = []
+
+    if request.method == "POST":
+
+        sos_path = request.form.get("sos_path", "").strip()
+
+        selected_sections = request.form.getlist("sections")
+
+        if sos_path:
+
+            generated_report = generate_sos_summary(
+                sos_path,
+                selected_sections
+            )
+
+        else:
+            generated_report = {
+                "error": "Please enter a valid SOS report path"
+            }
+
+    return render_template(
+        "sos_report.html",
+        generated_report=generated_report,
+        sos_path=sos_path,
+        selected_sections=selected_sections
+    )
 
 if __name__ == "__main__":
     _ensure_sa_folder()

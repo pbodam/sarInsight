@@ -197,11 +197,42 @@
             grid-template-columns: minmax(4rem, auto) repeat(4, minmax(0, 1fr));
             gap: 0.5rem; align-items: center; font-size: 0.88rem;
         }
+        .top-nav-toggle {
+            display: flex;
+            gap: 1rem;
+            margin-bottom: 1.5rem;
+        }
+
+        .nav-btn {
+            padding: 0.8rem 1.4rem;
+            border-radius: 10px;
+            text-decoration: none;
+            background: var(--surface);
+            color: var(--text);
+            border: 1px solid rgba(255,255,255,0.1);
+            transition: 0.2s ease;
+            font-weight: 600;
+        }
+
+        .nav-btn:hover {
+            border-color: var(--accent);
+            color: var(--accent);
+        }
+
+        .nav-btn.active {
+            background: var(--accent);
+            color: var(--bg);
+        }
         .cpu-metrics-grid .header, .network-metrics-grid .header, .disk-metrics-grid .header { font-weight: 600; color: var(--muted); }
         .cpu-metrics-grid .row-label, .network-metrics-grid .row-label, .disk-metrics-grid .row-label { font-weight: 500; }
     </style>
 </head>
 <body>
+
+<div class="top-nav-toggle">
+    <a href="/" class="nav-btn active">SAR Analyzer</a>
+    <a href="/sos-report" class="nav-btn">SOS Analyzer</a>
+</div>
 
 <script type="application/json" id="saved_cpu_metrics">{{ (selected_cpu_metrics or [])|tojson }}</script>
 <script type="application/json" id="saved_network_metrics">{{ (selected_network_metrics or [])|tojson }}</script>
@@ -209,6 +240,7 @@
 <h2>sarInsight - SAR Analyzer</h2>
 
 <form method="post" enctype="multipart/form-data">
+    <input type="hidden" name="report_type" value="sar">
     <div class="card">
         <div class="form-grid">
             <div class="form-group">
