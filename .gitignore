@@ -3,3 +3,4 @@ __pycache__
 sa
 _sar_uploads
 sos
+.venv/
