@@ -4,11 +4,9 @@ import secrets
 import sys
 from datetime import datetime
 from sos_parser import generate_sos_summary
-import tkinter as tk
-from tkinter import filedialog
 
 import pandas as pd
-from flask import Flask, redirect, render_template, request, session, url_for
+from flask import Flask, jsonify, redirect, render_template, request, session, url_for
 from werkzeug.utils import secure_filename
 
 # Ensure local modules are importable even when launched from another cwd.
@@ -40,6 +38,7 @@ SA_FOLDER = os.path.join(BASE_DIR, "sa")
 UPLOAD_FOLDER = os.path.join(BASE_DIR, "_sar_uploads")
 # Sar binaries can be large; adjust if needed (bytes).
 MAX_SAR_UPLOAD_BYTES = 256 * 1024 * 1024
+SOS_BROWSE_ROOT_ENV = "SOS_BROWSE_ROOT"
 
 app = Flask(__name__)
 app.config["SA_FOLDER"] = SA_FOLDER
@@ -901,58 +900,140 @@ def index():
         graph_labels=GRAPH_LABELS,
     )
 
+def _sos_browse_root():
+    """Return (realpath root, enabled) when SOS_BROWSE_ROOT is a readable directory."""
+    raw = os.environ.get(SOS_BROWSE_ROOT_ENV, "").strip()
+    if not raw:
+        return None, False
+    root = os.path.realpath(raw)
+    if not os.path.isdir(root):
+        return None, False
+    return root, True
+
+
+def _path_within_root(path, root):
+    path = os.path.realpath(path)
+    root = os.path.realpath(root)
+    try:
+        return os.path.commonpath([path, root]) == root
+    except ValueError:
+        return False
+
+
+def _resolve_sos_browse_path(browse_root, request_path):
+    browse_root = os.path.realpath(browse_root)
+    if not request_path or request_path in (".", "/"):
+        return browse_root
+    if os.path.isabs(request_path):
+        candidate = os.path.realpath(request_path)
+    else:
+        candidate = os.path.realpath(os.path.join(browse_root, request_path))
+    if not _path_within_root(candidate, browse_root):
+        raise ValueError("Path is outside the allowed browse root")
+    if not os.path.isdir(candidate):
+        raise ValueError("Not a directory")
+    return candidate
+
+
+def _validate_sos_path(sos_path):
+    """Resolve SOS path for analysis; enforce browse root when configured."""
+    if not sos_path or not str(sos_path).strip():
+        return None, "Please enter a valid SOS report path"
+    path = os.path.realpath(str(sos_path).strip())
+    browse_root, browse_enabled = _sos_browse_root()
+    if browse_enabled and not _path_within_root(path, browse_root):
+        return None, f"Path must be under {browse_root}"
+    if not os.path.isdir(path):
+        return None, "Path is not a directory"
+    return path, None
+
+
 def choose_sos_directory():
+    import tkinter as tk
+    from tkinter import filedialog
 
     root = tk.Tk()
     root.withdraw()
+    folder_selected = filedialog.askdirectory(title="Select SOS Report Folder")
+    root.destroy()
+    return folder_selected
 
-    folder_selected = filedialog.askdirectory(
-        title="Select SOS Report Folder"
+
+@app.route("/api/sos-browse")
+def api_sos_browse():
+    browse_root, browse_enabled = _sos_browse_root()
+    if not browse_enabled:
+        return jsonify({"error": "Web browse is not configured (set SOS_BROWSE_ROOT)"}), 404
+    req_path = (request.args.get("path") or "").strip()
+    try:
+        current = _resolve_sos_browse_path(browse_root, req_path)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    parent = None
+    if current != browse_root:
+        parent = os.path.dirname(current)
+    entries = []
+    try:
+        names = os.listdir(current)
+    except OSError as exc:
+        return jsonify({"error": str(exc)}), 500
+    for name in sorted(names, key=str.lower):
+        if name.startswith("."):
+            continue
+        full = os.path.join(current, name)
+        if os.path.isdir(full):
+            entries.append({"name": name, "path": full, "is_dir": True})
+    return jsonify(
+        {
+            "root": browse_root,
+            "current": current,
+            "parent": parent,
+            "entries": entries,
+        }
     )
 
-    root.destroy()
-
-    return folder_selected
 
 @app.route("/browse-sos-folder")
 def browse_sos_folder():
+    _, browse_enabled = _sos_browse_root()
+    if browse_enabled:
+        return jsonify(
+            {
+                "error": "Use in-browser folder browse when SOS_BROWSE_ROOT is set",
+                "use_web_browse": True,
+            }
+        ), 400
+    try:
+        selected_path = choose_sos_directory()
+    except Exception as exc:
+        return jsonify({"error": str(exc)}), 500
+    return jsonify({"path": selected_path or ""})
 
-    selected_path = choose_sos_directory()
-
-    return {
-        "path": selected_path
-    }
 
 @app.route("/sos-report", methods=["GET", "POST"])
 def sos_report():
-
     generated_report = None
     sos_path = ""
     selected_sections = []
+    browse_root, sos_web_browse = _sos_browse_root()
 
     if request.method == "POST":
-
         sos_path = request.form.get("sos_path", "").strip()
-
         selected_sections = request.form.getlist("sections")
-
-        if sos_path:
-
-            generated_report = generate_sos_summary(
-                sos_path,
-                selected_sections
-            )
-
+        resolved, err = _validate_sos_path(sos_path)
+        if err:
+            generated_report = {"error": err}
         else:
-            generated_report = {
-                "error": "Please enter a valid SOS report path"
-            }
+            sos_path = resolved
+            generated_report = generate_sos_summary(sos_path, selected_sections)
 
     return render_template(
         "sos_report.html",
         generated_report=generated_report,
         sos_path=sos_path,
-        selected_sections=selected_sections
+        selected_sections=selected_sections,
+        sos_web_browse=sos_web_browse,
+        sos_browse_root=browse_root or "",
     )
 
 if __name__ == "__main__":

@@ -37,6 +37,17 @@ There are 2 methods to use this application
     docker run -d -p 5000:5000 sarinsight
     ```
 
+    **SOS reports (Podman/Docker):** mount a host directory at `/host` and use **Choose Folder** in the SOS Analyzer UI (in-browser browse under `SOS_BROWSE_ROOT`, default `/host`):
+
+    ```bash
+    podman build -t sarinsight .
+    podman run -d --name sarinsight -p 5000:5000 \
+      -v //c/Users/YourName:/host:ro \
+      sarinsight
+    ```
+
+    On Windows, avoid `C:/Users/...` in `-v` (the `:` breaks parsing); use `//c/Users/...` or `${env:USERPROFILE}:/host:ro`. Map host paths into the form as `/host/Downloads/sosreport-name`, etc.
+
 Choose the port with `-e PORT=8080` and map `-p 8080:8080` if needed.
 
 start with different port:
