@@ -66,6 +66,110 @@
             cursor: pointer;
         }
 
+        .sos-browse-overlay {
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.65);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            z-index: 1000;
+            padding: 1rem;
+        }
+
+        .sos-browse-overlay[hidden] {
+            display: none;
+        }
+
+        .sos-browse-modal {
+            background: var(--surface);
+            border-radius: 14px;
+            padding: 1.25rem 1.5rem;
+            max-width: 520px;
+            width: 100%;
+            max-height: 70vh;
+            display: flex;
+            flex-direction: column;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        .sos-browse-modal h3 {
+            margin: 0 0 0.5rem 0;
+        }
+
+        .sos-browse-path-row {
+            display: flex;
+            gap: 0.5rem;
+            margin-bottom: 0.75rem;
+        }
+
+        .sos-browse-path-row input {
+            flex: 1;
+            padding: 0.55rem 0.75rem;
+            border-radius: 8px;
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            background: #111827;
+            color: var(--text);
+            font-family: Consolas, Monaco, monospace;
+            font-size: 0.85rem;
+            margin-top: 0;
+        }
+
+        .sos-browse-path-row button {
+            margin-top: 0;
+            white-space: nowrap;
+        }
+
+        .sos-browse-list {
+            flex: 1;
+            overflow-y: auto;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: 8px;
+            background: #111827;
+            min-height: 12rem;
+        }
+
+        .sos-browse-entry {
+            display: block;
+            width: 100%;
+            text-align: left;
+            margin: 0;
+            padding: 0.55rem 0.85rem;
+            border: none;
+            border-radius: 0;
+            background: transparent;
+            color: var(--text);
+            font-weight: 500;
+            cursor: pointer;
+        }
+
+        .sos-browse-entry:hover {
+            background: rgba(88, 166, 255, 0.15);
+        }
+
+        .sos-browse-actions {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.5rem;
+            margin-top: 1rem;
+        }
+
+        .sos-browse-actions button {
+            margin-top: 0;
+        }
+
+        .sos-browse-hint {
+            font-size: 0.85rem;
+            color: var(--muted);
+            margin: 0.5rem 0 0 0;
+        }
+
+        .sos-browse-error {
+            color: #f85149;
+            font-size: 0.9rem;
+            margin: 0.5rem 0 0 0;
+        }
+
         .checkbox-group {
             display: flex;
             flex-wrap: wrap;
@@ -236,7 +340,7 @@
                 id="sos_path"
                 name="sos_path"
                 value="{{ sos_path or '' }}"
-                placeholder="/var/tmp/sosreport-node01"
+                placeholder="{% if sos_web_browse %}{{ sos_browse_root }}/sosreport-name{% else %}/var/tmp/sosreport-node01{% endif %}"
                 required
                 style="
                     flex:1;
@@ -1346,6 +1450,27 @@
 
 {% endif %}
 
+<div id="sos_browse_overlay" class="sos-browse-overlay" hidden>
+    <div class="sos-browse-modal" role="dialog" aria-labelledby="sos_browse_title">
+        <h3 id="sos_browse_title">Choose SOS report folder</h3>
+        <label for="sos_browse_path_input" style="font-size:0.85rem;color:var(--muted);">Folder path</label>
+        <div class="sos-browse-path-row">
+            <input type="text" id="sos_browse_path_input" placeholder="/host" autocomplete="off" spellcheck="false">
+            <button type="button" id="sos_browse_go">Go</button>
+        </div>
+        <div class="sos-browse-list" id="sos_browse_list"></div>
+        <p class="sos-browse-hint">Open a folder, then click “Select this folder”. SOS reports usually contain <code>sos_commands</code> and <code>proc</code>.</p>
+        <p class="sos-browse-error" id="sos_browse_error" hidden></p>
+        <div class="sos-browse-actions">
+            <button type="button" id="sos_browse_up">Up</button>
+            <button type="button" id="sos_browse_select">Select this folder</button>
+            <button type="button" id="sos_browse_cancel">Cancel</button>
+        </div>
+    </div>
+</div>
+
+<script type="application/json" id="sos-browse-config">{{ {"enabled": sos_web_browse, "root": sos_browse_root}|tojson }}</script>
+
 <script>
 
 document.getElementById('select_all_sections')
@@ -1388,21 +1513,172 @@ document.getElementById('reset_sections')
 
 });
 
-document.getElementById('browse_folder_btn')
-.addEventListener('click', async function() {
+(function () {
 
-    const response = await fetch('/browse-sos-folder');
-
-    const data = await response.json();
-
-    if (data.path) {
-
-        document.getElementById('sos_path').value =
-            data.path;
-
+    var browseConfig = { enabled: false, root: '' };
+    var configEl = document.getElementById('sos-browse-config');
+    if (configEl) {
+        try {
+            browseConfig = JSON.parse(configEl.textContent);
+        } catch (e) { /* keep defaults */ }
     }
 
-});
+    var overlay = document.getElementById('sos_browse_overlay');
+    var pathInput = document.getElementById('sos_browse_path_input');
+    var listEl = document.getElementById('sos_browse_list');
+    var errorEl = document.getElementById('sos_browse_error');
+    var browseState = { current: '', parent: null };
+
+    function showBrowseError(msg) {
+        if (!errorEl) return;
+        if (msg) {
+            errorEl.textContent = msg;
+            errorEl.hidden = false;
+        } else {
+            errorEl.textContent = '';
+            errorEl.hidden = true;
+        }
+    }
+
+    function closeBrowseModal() {
+        if (overlay) overlay.hidden = true;
+        showBrowseError('');
+    }
+
+    async function loadBrowseDir(path) {
+        showBrowseError('');
+        var url = '/api/sos-browse';
+        if (path) {
+            url += '?path=' + encodeURIComponent(path);
+        }
+        var response = await fetch(url);
+        var data = await response.json();
+        if (!response.ok) {
+            throw new Error(data.error || 'Could not list folder');
+        }
+        browseState.current = data.current;
+        browseState.parent = data.parent;
+        if (pathInput) pathInput.value = data.current;
+        if (listEl) {
+            listEl.innerHTML = '';
+            if (!data.entries.length) {
+                var empty = document.createElement('p');
+                empty.style.padding = '0.75rem';
+                empty.style.color = 'var(--muted)';
+                empty.textContent = '(no subfolders)';
+                listEl.appendChild(empty);
+            }
+            data.entries.forEach(function (entry) {
+                var btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'sos-browse-entry';
+                btn.textContent = entry.name + '/';
+                btn.addEventListener('click', function () {
+                    loadBrowseDir(entry.path).catch(function (err) {
+                        showBrowseError(err.message);
+                    });
+                });
+                listEl.appendChild(btn);
+            });
+        }
+        var upBtn = document.getElementById('sos_browse_up');
+        if (upBtn) {
+            upBtn.disabled = !data.parent;
+        }
+    }
+
+    function goToPathFromInput() {
+        var path = pathInput ? pathInput.value.trim() : '';
+        return loadBrowseDir(path).catch(function (err) {
+            showBrowseError(err.message);
+        });
+    }
+
+    function openBrowseModal() {
+        if (!overlay) return;
+        overlay.hidden = false;
+        var mainPath = document.getElementById('sos_path');
+        var initial = '';
+        if (mainPath && mainPath.value.trim()) {
+            initial = mainPath.value.trim();
+        } else if (browseConfig.root) {
+            initial = browseConfig.root;
+        }
+        if (pathInput) pathInput.value = initial;
+        goToPathFromInput();
+    }
+
+    var goBtn = document.getElementById('sos_browse_go');
+    if (goBtn) {
+        goBtn.addEventListener('click', goToPathFromInput);
+    }
+
+    if (pathInput) {
+        pathInput.addEventListener('keydown', function (e) {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                goToPathFromInput();
+            }
+        });
+    }
+
+    var upBtn = document.getElementById('sos_browse_up');
+    if (upBtn) {
+        upBtn.addEventListener('click', function () {
+            if (browseState.parent) {
+                loadBrowseDir(browseState.parent).catch(function (err) {
+                    showBrowseError(err.message);
+                });
+            }
+        });
+    }
+
+    var selectBtn = document.getElementById('sos_browse_select');
+    if (selectBtn) {
+        selectBtn.addEventListener('click', function () {
+            if (browseState.current) {
+                document.getElementById('sos_path').value = browseState.current;
+            }
+            closeBrowseModal();
+        });
+    }
+
+    var cancelBtn = document.getElementById('sos_browse_cancel');
+    if (cancelBtn) {
+        cancelBtn.addEventListener('click', closeBrowseModal);
+    }
+
+    if (overlay) {
+        overlay.addEventListener('click', function (e) {
+            if (e.target === overlay) closeBrowseModal();
+        });
+    }
+
+    document.getElementById('browse_folder_btn')
+    .addEventListener('click', async function () {
+
+        if (browseConfig.enabled) {
+            openBrowseModal();
+            return;
+        }
+
+        try {
+            var response = await fetch('/browse-sos-folder');
+            var data = await response.json();
+            if (!response.ok) {
+                throw new Error(data.error || 'Browse failed');
+            }
+            if (data.path) {
+                document.getElementById('sos_path').value = data.path;
+            }
+        } catch (err) {
+            showBrowseError(err.message);
+            if (overlay) overlay.hidden = false;
+        }
+
+    });
+
+})();
 
 function initSosTableFilters() {
 

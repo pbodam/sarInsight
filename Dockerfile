@@ -3,13 +3,14 @@ FROM python:3.11-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
-    PORT=5000
+    PORT=5000 \
+    SOS_BROWSE_ROOT=/host
 
 WORKDIR /app
 
 # sysstat provides the `sar` binary used by the parser modules.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends sysstat \
+    && apt-get install -y --no-install-recommends sysstat tk \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt /app/requirements.txt
